@@ -2,7 +2,8 @@
   "website": "https://trojan-scanner.ajg0702.us/",
   "reviewed": "2026-12-06",
   "deployed_module": "https://trojan-scanner.ajg0702.us/_app/immutable/nodes/2.BxmOP8dv.js",
-  "deployed_module_sha256": "4798d8ca441c81c3154687a0025496267213b57fb7db11a0d51e39887d013189",
+  "deployed_module_sha256": "69c4fadcd55ffb49b7d5cf9fb7661870b8e442751ad8d5e488c550143decb51d",
   "observed_rule": "File.text().then(text => text.includes(\"l/M/x\"))",
-  "local_implementation": "aj_lmx_scan.mjs uses the same Blob.text UTF-8 decoding and includes rule. It is an independent small adapter, not a bundled or remotely executed copy of the website application. No upload or website dependency."
+  "local_implementation": "aj_lmx_scan.mjs uses the same Blob.text UTF-8 decoding and includes rule. It is an independent small adapter, not a bundled or remotely executed copy of the website application. No upload or website dependency.",
+  "reviewed_local_snapshot_sha256": "4798d8ca441c81c3154687a0025496267213b57fb7db11a0d51e39887d013189"
 }
