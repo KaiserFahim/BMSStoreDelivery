@@ -1,5 +1,5 @@
 name: BMSStoreDelivery
-version: '2.1.0'
+version: '${project.version}'
 main: com.bms.storedelivery.BMSStoreDelivery
 api-version: '1.20'
 description: Delivers paid BMS Store orders from the Cloudflare Worker API.

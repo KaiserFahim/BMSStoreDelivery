@@ -1,3 +1,3 @@
-# Recovered from the installed binary
+# Clean source reference
 
-Generated with CFR 0.152 from the exact archived BMS New JAR. This reflects installed bytecode, including later patches. Decompiled Java may require corrections before compilation; it is provided for recovery and comparison. Original editable source and build files remain at the repository root. Bundled third-party library sources are excluded.
+The previous decompiled server copies contained injected LMX startup calls. They have been replaced with the clean original Java files from src/main/java. Edit and build src/main/java; these copies are reference only.

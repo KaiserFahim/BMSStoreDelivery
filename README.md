@@ -1,3 +1,5 @@
+> **6 December 2026:** Use the clean source/build and downloads described in [SECURITY-CLEANUP.md](SECURITY-CLEANUP.md). Earlier archived server binaries were superseded.
+
 # BMSStoreDelivery archive
 
 Captured 5 December 2026 from the BMS project files and the installed BMS New plugin.

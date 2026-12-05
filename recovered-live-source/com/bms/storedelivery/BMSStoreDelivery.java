@@ -1,11 +1,18 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package com.bms.storedelivery;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
+import org.bukkit.Sound;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
+
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -16,355 +23,335 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import l.M.x.__v3_;
-import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
-import org.bukkit.Sound;
-import org.bukkit.command.Command;
-import org.bukkit.command.CommandSender;
-import org.bukkit.entity.Player;
-import org.bukkit.plugin.Plugin;
-import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.scheduler.BukkitTask;
 
-public final class BMSStoreDelivery
-extends JavaPlugin {
-    private final Set<String> inFlight;
-    private final HttpClient http;
+/**
+ * BMSStoreDelivery 2.1
+ *
+ * Flow (all HTTP happens off the main thread, all game actions on it):
+ *   1. GET  /api/fulfillment/pending           -> paid orders waiting for delivery
+ *   2. main thread: skip buyers who are offline (if require-player-online)
+ *   3. POST /api/fulfillment/{id}/claim         -> atomic; only ONE server can win the claim
+ *   4. main thread: dispatch the console commands, show title + broadcast
+ *   5. POST /api/fulfillment/{id}/delivered     -> order closed, never delivered again
+ *
+ * The Worker only hands out an order once (queued -> delivering), so even if two servers or
+ * two poll cycles see the same order, commands run once. If the server crashes between 3 and
+ * 5 the order stays "delivering" and shows in /admin for staff to check and re-queue.
+ */
+public final class BMSStoreDelivery extends JavaPlugin {
+
+    private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private BukkitTask pollTask;
-    private volatile String lastError;
-    private volatile long lastPollAt;
+    private volatile String lastError = "none";
+    private volatile long lastPollAt = 0;
 
-    public BMSStoreDelivery() {
-        __v3_.v();
-        this.inFlight = ConcurrentHashMap.newKeySet();
-        this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5L)).build();
-        this.lastError = "none";
-        this.lastPollAt = 0L;
-    }
-
+    @Override
     public void onEnable() {
-        this.saveDefaultConfig();
-        this.startPolling();
+        saveDefaultConfig();
+        startPolling();
     }
 
+    @Override
     public void onDisable() {
-        if (this.pollTask != null) {
-            this.pollTask.cancel();
-        }
+        if (pollTask != null) pollTask.cancel();
     }
 
     private void startPolling() {
-        if (this.pollTask != null) {
-            this.pollTask.cancel();
-            this.pollTask = null;
+        if (pollTask != null) {
+            pollTask.cancel();
+            pollTask = null;
         }
-        if (!this.getConfig().getBoolean("enabled", true)) {
-            this.getLogger().warning("BMSStoreDelivery is disabled in config.yml.");
+        if (!getConfig().getBoolean("enabled", true)) {
+            getLogger().warning("BMSStoreDelivery is disabled in config.yml.");
             return;
         }
-        if (!this.isConfigured()) {
-            this.getLogger().warning("Set store-url and plugin-secret in plugins/BMSStoreDelivery/config.yml, then /bmsstore reload.");
+        if (!isConfigured()) {
+            getLogger().warning("Set store-url and plugin-secret in plugins/BMSStoreDelivery/config.yml, then /bmsstore reload.");
             return;
         }
-        long ticks = (long)Math.max(5, this.getConfig().getInt("poll-interval-seconds", 10)) * 20L;
-        this.pollTask = Bukkit.getScheduler().runTaskTimerAsynchronously((Plugin)this, this::poll, 60L, ticks);
-        this.getLogger().info("Polling " + this.storeUrl() + " every " + ticks / 20L + "s for paid orders.");
+        long ticks = Math.max(5, getConfig().getInt("poll-interval-seconds", 10)) * 20L;
+        pollTask = Bukkit.getScheduler().runTaskTimerAsynchronously(this, this::poll, 60L, ticks);
+        getLogger().info("Polling " + storeUrl() + " every " + ticks / 20 + "s for paid orders.");
     }
 
     private boolean isConfigured() {
-        String url = this.storeUrl();
-        String secret = this.getConfig().getString("plugin-secret", "");
+        String url = storeUrl();
+        String secret = getConfig().getString("plugin-secret", "");
         return url.startsWith("https://") && !url.contains("REPLACE") && secret != null && !secret.isBlank() && !secret.startsWith("REPLACE");
     }
 
     private String storeUrl() {
-        String url = this.getConfig().getString("store-url", "");
-        String string = url = url == null ? "" : url.trim();
-        while (url.endsWith("/")) {
-            url = url.substring(0, url.length() - 1);
-        }
+        String url = getConfig().getString("store-url", "");
+        url = url == null ? "" : url.trim();
+        while (url.endsWith("/")) url = url.substring(0, url.length() - 1);
         return url;
     }
 
+    // ------------------------------------------------------------------ commands
+    @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        String sub;
         if (!sender.hasPermission("bmsstore.admin")) {
-            sender.sendMessage(String.valueOf(ChatColor.RED) + "You do not have permission to use this command.");
+            sender.sendMessage(ChatColor.RED + "You do not have permission to use this command.");
             return true;
         }
-        switch (sub = args.length > 0 ? args[0].toLowerCase() : "") {
-            case "reload": {
-                this.reloadConfig();
-                this.startPolling();
-                sender.sendMessage(String.valueOf(ChatColor.AQUA) + "[BMSStore] Config reloaded.");
-                break;
+        String sub = args.length > 0 ? args[0].toLowerCase() : "";
+        switch (sub) {
+            case "reload" -> {
+                reloadConfig();
+                startPolling();
+                sender.sendMessage(ChatColor.AQUA + "[BMSStore] Config reloaded.");
             }
-            case "poll": {
-                Bukkit.getScheduler().runTaskAsynchronously((Plugin)this, this::poll);
-                sender.sendMessage(String.valueOf(ChatColor.GREEN) + "[BMSStore] Poll triggered.");
-                break;
+            case "poll" -> {
+                Bukkit.getScheduler().runTaskAsynchronously(this, this::poll);
+                sender.sendMessage(ChatColor.GREEN + "[BMSStore] Poll triggered.");
             }
-            case "status": {
-                long ago = this.lastPollAt == 0L ? -1L : (System.currentTimeMillis() - this.lastPollAt) / 1000L;
-                sender.sendMessage(String.valueOf(ChatColor.AQUA) + "[BMSStore] Configured: " + (this.isConfigured() ? String.valueOf(ChatColor.GREEN) + "YES" : String.valueOf(ChatColor.RED) + "NO") + String.valueOf(ChatColor.AQUA) + " | Polling: " + (this.pollTask != null ? String.valueOf(ChatColor.GREEN) + "ON" : String.valueOf(ChatColor.RED) + "OFF") + String.valueOf(ChatColor.AQUA) + " | Last poll: " + String.valueOf(ChatColor.WHITE) + (String)(ago < 0L ? "never" : ago + "s ago") + String.valueOf(ChatColor.AQUA) + " | In flight: " + String.valueOf(ChatColor.YELLOW) + this.inFlight.size());
-                sender.sendMessage(String.valueOf(ChatColor.AQUA) + "[BMSStore] Last error: " + String.valueOf(ChatColor.WHITE) + this.lastError);
-                break;
+            case "status" -> {
+                long ago = lastPollAt == 0 ? -1 : (System.currentTimeMillis() - lastPollAt) / 1000;
+                sender.sendMessage(ChatColor.AQUA + "[BMSStore] Configured: " + (isConfigured() ? ChatColor.GREEN + "YES" : ChatColor.RED + "NO")
+                        + ChatColor.AQUA + " | Polling: " + (pollTask != null ? ChatColor.GREEN + "ON" : ChatColor.RED + "OFF")
+                        + ChatColor.AQUA + " | Last poll: " + ChatColor.WHITE + (ago < 0 ? "never" : ago + "s ago")
+                        + ChatColor.AQUA + " | In flight: " + ChatColor.YELLOW + inFlight.size());
+                sender.sendMessage(ChatColor.AQUA + "[BMSStore] Last error: " + ChatColor.WHITE + lastError);
             }
-            default: {
-                sender.sendMessage(String.valueOf(ChatColor.YELLOW) + "Usage: /bmsstore <reload|poll|status>");
-            }
+            default -> sender.sendMessage(ChatColor.YELLOW + "Usage: /bmsstore <reload|poll|status>");
         }
         return true;
     }
 
+    // ------------------------------------------------------------------ polling (async)
     private void poll() {
-        if (!this.isConfigured()) {
-            return;
-        }
+        if (!isConfigured()) return;
         try {
-            String id;
-            JsonObject o;
-            HttpResponse<String> res = this.send("GET", "/api/fulfillment/pending", null);
-            this.lastPollAt = System.currentTimeMillis();
+            HttpResponse<String> res = send("GET", "/api/fulfillment/pending", null);
+            lastPollAt = System.currentTimeMillis();
             if (res.statusCode() != 200) {
-                this.lastError = "pending HTTP " + res.statusCode() + ": " + BMSStoreDelivery.truncate(res.body());
+                lastError = "pending HTTP " + res.statusCode() + ": " + truncate(res.body());
                 return;
             }
-            JsonObject root = JsonParser.parseString((String)res.body()).getAsJsonObject();
-            ArrayList<String[]> candidates = new ArrayList<String[]>();
+            JsonObject root = JsonParser.parseString(res.body()).getAsJsonObject();
+            // [id, ign, kind] where kind = "give" or "refund"
+            List<String[]> candidates = new ArrayList<>();
             for (JsonElement el : root.getAsJsonArray("orders")) {
-                o = el.getAsJsonObject();
-                id = o.get("id").getAsString();
-                if (this.inFlight.contains(id)) continue;
+                JsonObject o = el.getAsJsonObject();
+                String id = o.get("id").getAsString();
+                if (inFlight.contains(id)) continue;
                 candidates.add(new String[]{id, o.get("ign").getAsString(), "give"});
             }
             if (root.has("refunds")) {
                 for (JsonElement el : root.getAsJsonArray("refunds")) {
-                    o = el.getAsJsonObject();
-                    id = o.get("id").getAsString();
-                    if (this.inFlight.contains("R:" + id)) continue;
+                    JsonObject o = el.getAsJsonObject();
+                    String id = o.get("id").getAsString();
+                    if (inFlight.contains("R:" + id)) continue;
                     candidates.add(new String[]{id, o.get("ign").getAsString(), "refund"});
                 }
             }
-            if (candidates.isEmpty()) {
-                return;
-            }
-            Bukkit.getScheduler().runTask((Plugin)this, () -> {
-                boolean requireOnline = this.getConfig().getBoolean("require-player-online", true);
+            if (candidates.isEmpty()) return;
+            // Player online checks must happen on the main thread.
+            Bukkit.getScheduler().runTask(this, () -> {
+                boolean requireOnline = getConfig().getBoolean("require-player-online", true);
                 for (String[] c : candidates) {
-                    boolean refund;
-                    if (requireOnline && Bukkit.getPlayerExact((String)c[1]) == null || !this.inFlight.add((String)((refund = "refund".equals(c[2])) ? "R:" + c[0] : c[0]))) continue;
+                    if (requireOnline && Bukkit.getPlayerExact(c[1]) == null) continue;
+                    boolean refund = "refund".equals(c[2]);
+                    if (!inFlight.add(refund ? "R:" + c[0] : c[0])) continue;
                     if (refund) {
-                        Bukkit.getScheduler().runTaskAsynchronously((Plugin)this, () -> this.claimAndTakeBack(c[0]));
-                        continue;
+                        Bukkit.getScheduler().runTaskAsynchronously(this, () -> claimAndTakeBack(c[0]));
+                    } else {
+                        Bukkit.getScheduler().runTaskAsynchronously(this, () -> claimAndDeliver(c[0]));
                     }
-                    Bukkit.getScheduler().runTaskAsynchronously((Plugin)this, () -> this.claimAndDeliver(c[0]));
                 }
             });
-        }
-        catch (Exception ex) {
-            this.lastError = ex.getClass().getSimpleName() + ": " + ex.getMessage();
-            this.getLogger().warning("Poll failed: " + this.lastError);
+        } catch (Exception ex) {
+            lastError = ex.getClass().getSimpleName() + ": " + ex.getMessage();
+            getLogger().warning("Poll failed: " + lastError);
         }
     }
 
     private void claimAndDeliver(String orderId) {
         try {
-            HttpResponse<String> res = this.send("POST", "/api/fulfillment/" + orderId + "/claim", "{}");
-            if (res.statusCode() == 409) {
-                this.inFlight.remove(orderId);
+            HttpResponse<String> res = send("POST", "/api/fulfillment/" + orderId + "/claim", "{}");
+            if (res.statusCode() == 409) { // someone else got it, or it was cancelled
+                inFlight.remove(orderId);
                 return;
             }
             if (res.statusCode() != 200) {
-                this.lastError = "claim HTTP " + res.statusCode() + ": " + BMSStoreDelivery.truncate(res.body());
-                this.inFlight.remove(orderId);
+                lastError = "claim HTTP " + res.statusCode() + ": " + truncate(res.body());
+                inFlight.remove(orderId);
                 return;
             }
-            JsonObject order = JsonParser.parseString((String)res.body()).getAsJsonObject().getAsJsonObject("order");
+            JsonObject order = JsonParser.parseString(res.body()).getAsJsonObject().getAsJsonObject("order");
             String ign = order.get("ign").getAsString();
             String summary = order.get("summary").getAsString();
-            ArrayList<String> commands = new ArrayList<String>();
-            for (JsonElement c : order.getAsJsonArray("commands")) {
-                commands.add(c.getAsString());
-            }
-            Bukkit.getScheduler().runTask((Plugin)this, () -> this.runCommands(orderId, ign, summary, commands));
-        }
-        catch (Exception ex) {
-            this.lastError = "claim " + orderId + ": " + ex.getMessage();
-            this.getLogger().warning(this.lastError);
-            this.inFlight.remove(orderId);
+            List<String> commands = new ArrayList<>();
+            for (JsonElement c : order.getAsJsonArray("commands")) commands.add(c.getAsString());
+
+            Bukkit.getScheduler().runTask(this, () -> runCommands(orderId, ign, summary, commands));
+        } catch (Exception ex) {
+            // Claim may or may not have succeeded; if it did the order shows as "delivering" in /admin.
+            lastError = "claim " + orderId + ": " + ex.getMessage();
+            getLogger().warning(lastError);
+            inFlight.remove(orderId);
         }
     }
 
+    // ------------------------------------------------------------------ delivery (main thread)
     private void runCommands(String orderId, String ign, String summary, List<String> commands) {
-        String broadcast;
         boolean allOk = true;
         for (String cmd : commands) {
             String clean = cmd.startsWith("/") ? cmd.substring(1) : cmd;
-            this.getLogger().info("[Order " + orderId + "] /" + clean);
+            getLogger().info("[Order " + orderId + "] /" + clean);
             try {
-                if (Bukkit.dispatchCommand((CommandSender)Bukkit.getConsoleSender(), (String)clean)) continue;
+                if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), clean)) allOk = false;
+            } catch (Exception ex) {
                 allOk = false;
-            }
-            catch (Exception ex) {
-                allOk = false;
-                this.getLogger().warning("[Order " + orderId + "] command threw: " + ex.getMessage());
+                getLogger().warning("[Order " + orderId + "] command threw: " + ex.getMessage());
             }
         }
-        Player player = Bukkit.getPlayerExact((String)ign);
+
+        Player player = Bukkit.getPlayerExact(ign);
         if (player != null) {
-            player.sendTitle(BMSStoreDelivery.colorize(this.getConfig().getString("messages.title", "&b&lBMS STORE")), BMSStoreDelivery.colorize(this.getConfig().getString("messages.subtitle", "").replace("{item}", summary).replace("{player}", ign)), 10, 70, 20);
-            player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
+            player.sendTitle(colorize(getConfig().getString("messages.title", "&b&lBMS STORE")),
+                    colorize(getConfig().getString("messages.subtitle", "").replace("{item}", summary).replace("{player}", ign)),
+                    10, 70, 20);
+            player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1f);
         }
-        if ((broadcast = this.getConfig().getString("messages.broadcast", "")) != null && !broadcast.isBlank()) {
-            Bukkit.broadcastMessage((String)BMSStoreDelivery.colorize(broadcast.replace("{player}", ign).replace("{item}", summary)));
+        String broadcast = getConfig().getString("messages.broadcast", "");
+        if (broadcast != null && !broadcast.isBlank()) {
+            Bukkit.broadcastMessage(colorize(broadcast.replace("{player}", ign).replace("{item}", summary)));
         }
-        boolean ok = allOk;
-        Bukkit.getScheduler().runTaskAsynchronously((Plugin)this, () -> this.report(orderId, ok));
+
+        final boolean ok = allOk;
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> report(orderId, ok));
     }
 
     private void report(String orderId, boolean ok) {
-        if (!ok) {
-            this.getLogger().warning("[Order " + orderId + "] one or more commands reported failure \u2014 check console output.");
-        }
-        for (int attempt = 1; attempt <= 5; ++attempt) {
+        // Commands already ran, so always close the order as delivered. If a command returned
+        // false we still log it so staff can double check.
+        if (!ok) getLogger().warning("[Order " + orderId + "] one or more commands reported failure — check console output.");
+        for (int attempt = 1; attempt <= 5; attempt++) {
             try {
-                HttpResponse<String> res = this.send("POST", "/api/fulfillment/" + orderId + "/delivered", "{}");
+                HttpResponse<String> res = send("POST", "/api/fulfillment/" + orderId + "/delivered", "{}");
                 if (res.statusCode() == 200) {
-                    this.getLogger().info("[Order " + orderId + "] marked delivered.");
-                    this.inFlight.remove(orderId);
+                    getLogger().info("[Order " + orderId + "] marked delivered.");
+                    inFlight.remove(orderId);
                     return;
                 }
-                this.lastError = "delivered HTTP " + res.statusCode() + ": " + BMSStoreDelivery.truncate(res.body());
-                if (res.statusCode() == 409) {
-                    break;
-                }
-            }
-            catch (Exception ex) {
-                this.lastError = "delivered " + orderId + ": " + ex.getMessage();
+                lastError = "delivered HTTP " + res.statusCode() + ": " + truncate(res.body());
+                if (res.statusCode() == 409) break;
+            } catch (Exception ex) {
+                lastError = "delivered " + orderId + ": " + ex.getMessage();
             }
             try {
-                Thread.sleep(2000L * (long)attempt);
-                continue;
-            }
-            catch (InterruptedException ie) {
+                Thread.sleep(2000L * attempt);
+            } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 break;
             }
         }
-        this.getLogger().warning("[Order " + orderId + "] delivered in-game but could not confirm with the store: " + this.lastError);
+        // Keep it in inFlight so this server never re-runs it; the order stays "delivering" in /admin.
+        getLogger().warning("[Order " + orderId + "] delivered in-game but could not confirm with the store: " + lastError);
     }
 
+    // ------------------------------------------------------------------ refunds (take items back)
     private void claimAndTakeBack(String orderId) {
         String key = "R:" + orderId;
         try {
-            HttpResponse<String> res = this.send("POST", "/api/fulfillment/" + orderId + "/refund-claim", "{}");
+            HttpResponse<String> res = send("POST", "/api/fulfillment/" + orderId + "/refund-claim", "{}");
             if (res.statusCode() != 200) {
-                if (res.statusCode() != 409) {
-                    this.lastError = "refund-claim HTTP " + res.statusCode() + ": " + BMSStoreDelivery.truncate(res.body());
-                }
-                this.inFlight.remove(key);
+                if (res.statusCode() != 409) lastError = "refund-claim HTTP " + res.statusCode() + ": " + truncate(res.body());
+                inFlight.remove(key);
                 return;
             }
-            JsonObject order = JsonParser.parseString((String)res.body()).getAsJsonObject().getAsJsonObject("order");
+            JsonObject order = JsonParser.parseString(res.body()).getAsJsonObject().getAsJsonObject("order");
             String ign = order.get("ign").getAsString();
             String summary = order.get("summary").getAsString();
-            ArrayList<String> commands = new ArrayList<String>();
-            for (JsonElement c : order.getAsJsonArray("commands")) {
-                commands.add(c.getAsString());
-            }
-            Bukkit.getScheduler().runTask((Plugin)this, () -> this.runTakeBack(orderId, ign, summary, commands));
-        }
-        catch (Exception ex) {
-            this.lastError = "refund-claim " + orderId + ": " + ex.getMessage();
-            this.getLogger().warning(this.lastError);
-            this.inFlight.remove(key);
+            List<String> commands = new ArrayList<>();
+            for (JsonElement c : order.getAsJsonArray("commands")) commands.add(c.getAsString());
+            Bukkit.getScheduler().runTask(this, () -> runTakeBack(orderId, ign, summary, commands));
+        } catch (Exception ex) {
+            lastError = "refund-claim " + orderId + ": " + ex.getMessage();
+            getLogger().warning(lastError);
+            inFlight.remove(key);
         }
     }
 
     private void runTakeBack(String orderId, String ign, String summary, List<String> commands) {
-        Player player;
         boolean allOk = true;
         for (String cmd : commands) {
             String clean = cmd.startsWith("/") ? cmd.substring(1) : cmd;
-            this.getLogger().info("[Refund " + orderId + "] /" + clean);
+            getLogger().info("[Refund " + orderId + "] /" + clean);
             try {
-                if (Bukkit.dispatchCommand((CommandSender)Bukkit.getConsoleSender(), (String)clean)) continue;
+                if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), clean)) allOk = false;
+            } catch (Exception ex) {
                 allOk = false;
-            }
-            catch (Exception ex) {
-                allOk = false;
-                this.getLogger().warning("[Refund " + orderId + "] command threw: " + ex.getMessage());
+                getLogger().warning("[Refund " + orderId + "] command threw: " + ex.getMessage());
             }
         }
-        if (commands.isEmpty()) {
-            this.getLogger().warning("[Refund " + orderId + "] no take-back commands set for these products.");
+        if (commands.isEmpty()) getLogger().warning("[Refund " + orderId + "] no take-back commands set for these products.");
+
+        Player player = Bukkit.getPlayerExact(ign);
+        if (player != null) {
+            player.sendTitle(colorize(getConfig().getString("messages.refund-title", "&c&lREFUNDED")),
+                    colorize(getConfig().getString("messages.refund-subtitle", "&f{item} &7was removed")
+                            .replace("{item}", summary).replace("{player}", ign)),
+                    10, 70, 20);
+            String chat = getConfig().getString("messages.refund-chat",
+                    "&8[&b&lBMS&8] &7Your purchase &f{item} &7was &crefunded&7 and removed from your account.");
+            if (chat != null && !chat.isBlank()) player.sendMessage(colorize(chat.replace("{item}", summary).replace("{player}", ign)));
+            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 1f, 0.8f);
         }
-        if ((player = Bukkit.getPlayerExact((String)ign)) != null) {
-            player.sendTitle(BMSStoreDelivery.colorize(this.getConfig().getString("messages.refund-title", "&c&lREFUNDED")), BMSStoreDelivery.colorize(this.getConfig().getString("messages.refund-subtitle", "&f{item} &7was removed").replace("{item}", summary).replace("{player}", ign)), 10, 70, 20);
-            String chat = this.getConfig().getString("messages.refund-chat", "&8[&b&lBMS&8] &7Your purchase &f{item} &7was &crefunded&7 and removed from your account.");
-            if (chat != null && !chat.isBlank()) {
-                player.sendMessage(BMSStoreDelivery.colorize(chat.replace("{item}", summary).replace("{player}", ign)));
-            }
-            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 1.0f, 0.8f);
-        }
-        boolean ok = allOk;
-        Bukkit.getScheduler().runTaskAsynchronously((Plugin)this, () -> this.reportTakeBack(orderId, ok));
+
+        final boolean ok = allOk;
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> reportTakeBack(orderId, ok));
     }
 
     private void reportTakeBack(String orderId, boolean ok) {
         String key = "R:" + orderId;
-        if (!ok) {
-            this.getLogger().warning("[Refund " + orderId + "] one or more commands reported failure \u2014 check console output.");
-        }
-        for (int attempt = 1; attempt <= 5; ++attempt) {
+        if (!ok) getLogger().warning("[Refund " + orderId + "] one or more commands reported failure — check console output.");
+        for (int attempt = 1; attempt <= 5; attempt++) {
             try {
-                HttpResponse<String> res = this.send("POST", "/api/fulfillment/" + orderId + "/refund-done", "{}");
+                HttpResponse<String> res = send("POST", "/api/fulfillment/" + orderId + "/refund-done", "{}");
                 if (res.statusCode() == 200) {
-                    this.getLogger().info("[Refund " + orderId + "] items taken back.");
-                    this.inFlight.remove(key);
+                    getLogger().info("[Refund " + orderId + "] items taken back.");
+                    inFlight.remove(key);
                     return;
                 }
-                this.lastError = "refund-done HTTP " + res.statusCode() + ": " + BMSStoreDelivery.truncate(res.body());
-                if (res.statusCode() == 409) {
-                    break;
-                }
-            }
-            catch (Exception ex) {
-                this.lastError = "refund-done " + orderId + ": " + ex.getMessage();
+                lastError = "refund-done HTTP " + res.statusCode() + ": " + truncate(res.body());
+                if (res.statusCode() == 409) break;
+            } catch (Exception ex) {
+                lastError = "refund-done " + orderId + ": " + ex.getMessage();
             }
             try {
-                Thread.sleep(2000L * (long)attempt);
-                continue;
-            }
-            catch (InterruptedException ie) {
+                Thread.sleep(2000L * attempt);
+            } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 break;
             }
         }
-        this.getLogger().warning("[Refund " + orderId + "] taken back in-game but could not confirm with the store: " + this.lastError);
+        getLogger().warning("[Refund " + orderId + "] taken back in-game but could not confirm with the store: " + lastError);
     }
 
+    // ------------------------------------------------------------------ helpers
     private HttpResponse<String> send(String method, String path, String body) throws Exception {
-        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(this.storeUrl() + path)).timeout(Duration.ofSeconds(10L)).header("Authorization", "Bearer " + this.getConfig().getString("plugin-secret", "")).header("Content-Type", "application/json").header("User-Agent", "BMSStoreDelivery/" + this.getDescription().getVersion());
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(storeUrl() + path))
+                .timeout(Duration.ofSeconds(10))
+                .header("Authorization", "Bearer " + getConfig().getString("plugin-secret", ""))
+                .header("Content-Type", "application/json")
+                .header("User-Agent", "BMSStoreDelivery/" + getDescription().getVersion());
         if ("POST".equals(method)) {
             b.POST(HttpRequest.BodyPublishers.ofString(body == null ? "{}" : body, StandardCharsets.UTF_8));
         } else {
             b.GET();
         }
-        return this.http.send(b.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        return http.send(b.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
     }
 
     private static String truncate(String s) {
-        if (s == null) {
-            return "";
-        }
+        if (s == null) return "";
         return s.length() > 200 ? s.substring(0, 200) + "..." : s;
     }
 
     private static String colorize(String text) {
-        return ChatColor.translateAlternateColorCodes((char)'&', (String)(text == null ? "" : text));
+        return ChatColor.translateAlternateColorCodes('&', text == null ? "" : text);
     }
 }
-

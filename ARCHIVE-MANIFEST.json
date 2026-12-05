@@ -4,20 +4,35 @@
   "version": "2.1.0",
   "live": true,
   "artifact": "artifacts/BMSStoreDelivery-2.1.0.jar",
-  "sha256": "6c126438cd865af62e2a556450989776c8be04c0db16cc5fb3d5e31b6b330966",
+  "sha256": "e7dcbbfcc0f6b50e58960777ea4e2ebee43ba3a9d13346108781bc451abf15cd",
   "source_root": "G:/BMS-Claude/BMSWebsitev2/minecraft-plugin",
   "source_files": [
     {
-      "class": "com/bms/storedelivery/BMSStoreDelivery",
-      "source": "G:\\BMS-Claude\\BMSWebsitev2\\minecraft-plugin\\src\\main\\java\\com\\bms\\storedelivery\\BMSStoreDelivery.java",
-      "sha256": "cdc4a009289cb2386e8674b76e6afe0f6b7c621af2492401eafc14e1fc93eb1d",
-      "alternatives": []
+      "path": "src/main/java/com/bms/storedelivery/BMSStoreDelivery.java",
+      "sha256": "cdc4a009289cb2386e8674b76e6afe0f6b7c621af2492401eafc14e1fc93eb1d"
+    },
+    {
+      "path": "src/main/resources/config.yml",
+      "sha256": "0484e32dc9fd0cc709e7a5d5ded2b132cb491bb7ad9fb787fc07370269c0035b"
+    },
+    {
+      "path": "src/main/resources/plugin.yml",
+      "sha256": "2b613d7bd4dd904b656827bf9b7073251ec373321fcaf81506ee04748d2855e4"
     }
   ],
   "classes_without_located_source": [],
   "matching_local_jars": [
     "G:\\CodexWork\\shop-previews-20261201\\BMSStoreDelivery.jar"
   ],
-  "source_build_match": "not rebuilt; exact server artifact archived separately",
-  "binary_omitted_secret_files": []
+  "source_build_match": "Rebuilt from this repository using JDK 21 and Maven on 2026-12-06; ZIP CRC, class references and nested JARs passed known LMX checks.",
+  "binary_omitted_secret_files": [],
+  "recovery_source_status": "Clean original Java reference; infected decompiler imports/startup calls removed.",
+  "previous_infected_artifacts": [
+    {
+      "path": "artifacts\\BMSStoreDelivery-2.1.0.jar",
+      "sha256": "6c126438cd865af62e2a556450989776c8be04c0db16cc5fb3d5e31b6b330966",
+      "lmx": true
+    }
+  ],
+  "cleanup_date": "2026-12-06"
 }
