@@ -11,9 +11,17 @@ def archive(blob, label, findings, budget, depth=0):
         raise ValueError('Nested archive depth exceeds inspection limit')
     with zipfile.ZipFile(io.BytesIO(blob)) as jar:
         # Some official API JARs repeat an identical central-directory record.
-        # Read its last ZipInfo (the same offset/data/CRC) once; do not suppress
+        # Read the ZipInfo with the complete boundary (same offset/data/CRC)
+        # once; do not suppress
         # overlap errors for differing records or disable zipfile's safety checks.
-        records = {(i.header_offset, i.filename, i.CRC, i.file_size, i.compress_size, i.compress_type): i for i in jar.infolist()}
+        records = {}
+        for info in jar.infolist():
+            key = (info.header_offset, info.filename, info.CRC, info.file_size, info.compress_size, info.compress_type, info.flag_bits)
+            previous = records.get(key)
+            # zipfile assigns the full boundary to a different alias on 3.12
+            # versus 3.14. Select it; keep overlap/CRC checking fully enabled.
+            if previous is None or (info._end_offset or 0) > (previous._end_offset or 0):
+                records[key] = info
         for info in records.values():
             if info.is_dir():
                 continue
