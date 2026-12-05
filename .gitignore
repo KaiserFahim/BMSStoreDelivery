@@ -1,0 +1,9 @@
+build/
+target/
+.gradle/
+deps/
+.env
+.env.*
+*.dpapi
+*.db
+*.sqlite*

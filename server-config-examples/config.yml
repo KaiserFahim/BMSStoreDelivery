@@ -1,0 +1,9 @@
+enabled: true
+store-url: https://bms-store.addj4321.workers.dev
+plugin-secret: REDACTED_CONFIGURE_LOCALLY
+poll-interval-seconds: 10
+require-player-online: true
+messages:
+  title: '&b&lBMS STORE'
+  subtitle: '&fYour &a{item} &fhas been delivered!'
+  broadcast: '&8[&b&lBMS&8] &e{player} &7just received &b{item} &7from the store!'

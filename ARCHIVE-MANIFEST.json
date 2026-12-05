@@ -1,0 +1,23 @@
+{
+  "name": "BMSStoreDelivery",
+  "repo": "BMSStoreDelivery",
+  "version": "2.1.0",
+  "live": true,
+  "artifact": "artifacts/BMSStoreDelivery-2.1.0.jar",
+  "sha256": "6c126438cd865af62e2a556450989776c8be04c0db16cc5fb3d5e31b6b330966",
+  "source_root": "G:/BMS-Claude/BMSWebsitev2/minecraft-plugin",
+  "source_files": [
+    {
+      "class": "com/bms/storedelivery/BMSStoreDelivery",
+      "source": "G:\\BMS-Claude\\BMSWebsitev2\\minecraft-plugin\\src\\main\\java\\com\\bms\\storedelivery\\BMSStoreDelivery.java",
+      "sha256": "cdc4a009289cb2386e8674b76e6afe0f6b7c621af2492401eafc14e1fc93eb1d",
+      "alternatives": []
+    }
+  ],
+  "classes_without_located_source": [],
+  "matching_local_jars": [
+    "G:\\CodexWork\\shop-previews-20261201\\BMSStoreDelivery.jar"
+  ],
+  "source_build_match": "not rebuilt; exact server artifact archived separately",
+  "binary_omitted_secret_files": []
+}

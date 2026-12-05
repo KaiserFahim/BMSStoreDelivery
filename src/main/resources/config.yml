@@ -1,0 +1,28 @@
+# ========================================================
+# BMSStoreDelivery 2.x — config.yml
+# Put this plugin on the server where ranks/rewards are given
+# (your backend "BMS New" server, NOT the Velocity/Bungee proxy).
+# ========================================================
+enabled: true
+
+# Your deployed Worker URL (no trailing slash), e.g. https://bms-store.yourname.workers.dev
+store-url: "https://REPLACE-ME.workers.dev"
+
+# Must exactly match the PLUGIN_SECRET secret on the Cloudflare Worker.
+plugin-secret: "REPLACE_WITH_PLUGIN_SECRET"
+
+poll-interval-seconds: 10
+
+# true  = wait until the buyer is online on THIS server, then run the commands.
+# false = run commands immediately even if the player is offline (fine for LuckPerms commands,
+#         but many /give-style or economy commands need the player online).
+require-player-online: true
+
+messages:
+  title: "&b&lBMS STORE"
+  subtitle: "&fYour &a{item} &fhas been delivered!"
+  broadcast: "&8[&b&lBMS&8] &e{player} &7just received &b{item} &7from the store!"
+  # Shown to the player when a refunded purchase is taken back (plugin 2.1+)
+  refund-title: "&c&lREFUNDED"
+  refund-subtitle: "&f{item} &7was removed"
+  refund-chat: "&8[&b&lBMS&8] &7Your purchase &f{item} &7was &crefunded&7 and removed from your account."
