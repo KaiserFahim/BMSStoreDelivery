@@ -7,3 +7,9 @@ deps/
 *.dpapi
 *.db
 *.sqlite*
+
+# Local/CI output
+*.log
+__pycache__/
+scan-reports/
+dist/
